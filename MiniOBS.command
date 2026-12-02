@@ -1,41 +1,51 @@
 #!/bin/bash
-# Mini-OBS: один скрипт. Двойной клик -> репозиторий на рабочем столе открыт, приложение запущено.
-REPO_URL="https://github.com/buikhoinguen-creator/mini-obs.git"   # <- ваш репозиторий
+# Mini-OBS: один скрипт. Двойной клик -> репозиторий на рабочем столе открыт, окно записи запущено.
+# Homebrew не нужен: готовый ffmpeg скачивается сам.
+REPO_URL="https://github.com/buikhoinguen-creator/mini-obs.git"
 DEST="$HOME/Desktop/mini-obs"
+BIN="$HOME/.mini-obs/bin"
+FFMPEG_URLS=(
+  "https://evermeet.cx/ffmpeg/ffmpeg-9.1.zip"
+  "https://evermeet.cx/ffmpeg/getrelease/ffmpeg/zip"
+  "https://evermeet.cx/ffmpeg/getrelease/zip"
+)
 
 pause() { echo; read -n 1 -s -r -p "Нажмите любую клавишу, чтобы закрыть..."; }
 fail()  { echo; echo "ОШИБКА: $1"; pause; exit 1; }
 
-# Homebrew на Apple Silicon / Intel может быть не в PATH при запуске из Finder
-for p in /opt/homebrew/bin /usr/local/bin; do [ -d "$p" ] && PATH="$p:$PATH"; done
-
-case "$REPO_URL" in *YOUR_GITHUB_USERNAME*)
-  echo "В скрипте не указан адрес репозитория."
-  read -r -p "Вставьте адрес вашего репозитория (https://github.com/логин/mini-obs.git): " REPO_URL
-  [ -n "$REPO_URL" ] || fail "адрес репозитория не указан" ;;
-esac
-
 command -v git >/dev/null || { xcode-select --install 2>/dev/null; fail "нет git. Установите Command Line Tools в появившемся окне и запустите скрипт снова."; }
 
-if ! command -v ffmpeg >/dev/null; then
-  command -v brew >/dev/null || fail "нет ffmpeg и Homebrew. Установите Homebrew с https://brew.sh и запустите скрипт снова."
-  echo "Ставлю ffmpeg..."; brew install ffmpeg || fail "не удалось установить ffmpeg"
+# ffmpeg: свой, если уже стоит, иначе скачиваем готовую сборку
+FFMPEG="$(command -v ffmpeg)"
+if [ -z "$FFMPEG" ]; then
+  FFMPEG="$BIN/ffmpeg"
+  if [ ! -x "$FFMPEG" ]; then
+    echo "Скачиваю ffmpeg (несколько десятков МБ)..."
+    mkdir -p "$BIN"
+    TMP="$(mktemp -d)"
+    OK=""
+    for u in "${FFMPEG_URLS[@]}"; do
+      if curl -fL --progress-bar "$u" -o "$TMP/ffmpeg.zip" && unzip -oq "$TMP/ffmpeg.zip" -d "$BIN" 2>/dev/null && [ -f "$BIN/ffmpeg" ]; then OK=1; break; fi
+    done
+    rm -rf "$TMP"
+    [ -n "$OK" ] || fail "не удалось скачать ffmpeg. Проверьте интернет и запустите скрипт ещё раз."
+    chmod +x "$BIN/ffmpeg"
+    xattr -dr com.apple.quarantine "$BIN/ffmpeg" 2>/dev/null
+  fi
+  if ! "$FFMPEG" -version >/dev/null 2>&1; then
+    [ "$(uname -m)" = "arm64" ] && softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1
+    "$FFMPEG" -version >/dev/null 2>&1 || fail "скачанный ffmpeg не запускается на этом Mac."
+  fi
 fi
-
-PY=$(command -v python3) || fail "нет python3. Выполните: brew install python"
-if ! "$PY" -c "import tkinter" 2>/dev/null; then
-  command -v brew >/dev/null || fail "в Python нет tkinter. Установите Homebrew и выполните: brew install python-tk"
-  echo "Ставлю tkinter..."; brew install python-tk || fail "не удалось установить python-tk"
-  PY=$(command -v python3)
-fi
+export FFMPEG
 
 if [ -d "$DEST/.git" ]; then
   git -C "$DEST" pull --ff-only -q || fail "не удалось обновить репозиторий"
 else
-  git clone "$REPO_URL" "$DEST" || fail "не удалось скачать репозиторий. Проверьте адрес и что репозиторий публичный."
+  git clone "$REPO_URL" "$DEST" || fail "не удалось скачать репозиторий."
 fi
 
-[ -f "$DEST/app/recorder.py" ] || fail "в репозитории нет app/recorder.py. Загрузите в него содержимое mini-obs.zip."
+[ -f "$DEST/app/record.sh" ] || fail "в репозитории нет app/record.sh."
 
 open "$DEST"                       # показать репозиторий на рабочем столе
-"$PY" "$DEST/app/recorder.py" || fail "приложение завершилось с ошибкой (см. текст выше)"
+bash "$DEST/app/record.sh" || fail "запись завершилась с ошибкой (см. текст выше)"
